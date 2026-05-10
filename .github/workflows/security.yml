@@ -12,13 +12,7 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Start DVWA
-        run: |
-          docker run -d \
-            --name dvwa \
-            -p 80:80 \
-            -e RECAPTCHA_PRIV_KEY="" \
-            -e RECAPTCHA_PUB_KEY="" \
-            vulnerables/web-dvwa
+        run: docker run -d --name dvwa -p 80:80 -e RECAPTCHA_PRIV_KEY="" -e RECAPTCHA_PUB_KEY="" vulnerables/web-dvwa
 
       - name: Wait for DVWA to be ready
         run: |
@@ -33,38 +27,17 @@ jobs:
 
       - name: Initialize DVWA database
         run: |
-          # First request sets up the session cookie and follows the DB create redirect
-          curl -s -c /tmp/dvwa_cookies.txt \
-            "http://localhost/setup.php" > /dev/null
-
-          curl -s -b /tmp/dvwa_cookies.txt -c /tmp/dvwa_cookies.txt \
-            -X POST \
-            -d "create_db=Create+%2F+Reset+Database" \
-            "http://localhost/setup.php" > /dev/null
-
+          curl -s -c /tmp/dvwa_cookies.txt "http://localhost/setup.php" > /dev/null
+          curl -s -b /tmp/dvwa_cookies.txt -c /tmp/dvwa_cookies.txt -X POST -d "create_db=Create+%2F+Reset+Database" "http://localhost/setup.php" > /dev/null
           sleep 2
           echo "Database initialized"
 
-      - name: Set DVWA security level to medium
+      - name: Set DVWA security level
         run: |
-          # Log in
-          curl -s -c /tmp/dvwa_cookies.txt \
-            -X POST \
-            -d "username=admin&password=password&Login=Login&user_token=" \
-            "http://localhost/login.php" > /dev/null
-
-          # Get CSRF token from security page
-          TOKEN=$(curl -s -b /tmp/dvwa_cookies.txt \
-            "http://localhost/security.php" \
-            | grep -oP 'user_token.*?value="\K[^"]+' | head -1)
-
-          # Set security to medium (still has real findings, but not a complete disaster)
-          curl -s -b /tmp/dvwa_cookies.txt \
-            -X POST \
-            -d "security=medium&seclev_submit=Submit&user_token=${TOKEN}" \
-            "http://localhost/security.php" > /dev/null
-
-          echo "Security level set to medium"
+          curl -s -c /tmp/dvwa_cookies.txt -X POST -d "username=admin&password=password&Login=Login&user_token=" "http://localhost/login.php" > /dev/null
+          TOKEN=$(curl -s -b /tmp/dvwa_cookies.txt "http://localhost/security.php" | grep -oP 'user_token.*?value="\K[^"]+' | head -1)
+          curl -s -b /tmp/dvwa_cookies.txt -X POST -d "security=high&seclev_submit=Submit&user_token=${TOKEN}" "http://localhost/security.php" > /dev/null
+          echo "Security level set to high"
 
       - name: Setup Python
         uses: actions/setup-python@v4
