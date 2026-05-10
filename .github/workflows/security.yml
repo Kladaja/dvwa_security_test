@@ -1,0 +1,95 @@
+name: DVWA Security Scan
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repo
+        uses: actions/checkout@v4
+
+      - name: Start DVWA
+        run: |
+          docker run -d \
+            --name dvwa \
+            -p 80:80 \
+            -e RECAPTCHA_PRIV_KEY="" \
+            -e RECAPTCHA_PUB_KEY="" \
+            vulnerables/web-dvwa
+
+      - name: Wait for DVWA to be ready
+        run: |
+          for i in {1..30}; do
+            if curl -s http://localhost:80 | grep -q "DVWA"; then
+              echo "App is up!"
+              break
+            fi
+            echo "Attempt $i: not ready yet..."
+            sleep 3
+          done
+
+      - name: Initialize DVWA database
+        run: |
+          # First request sets up the session cookie and follows the DB create redirect
+          curl -s -c /tmp/dvwa_cookies.txt \
+            "http://localhost/setup.php" > /dev/null
+
+          curl -s -b /tmp/dvwa_cookies.txt -c /tmp/dvwa_cookies.txt \
+            -X POST \
+            -d "create_db=Create+%2F+Reset+Database" \
+            "http://localhost/setup.php" > /dev/null
+
+          sleep 2
+          echo "Database initialized"
+
+      - name: Set DVWA security level to medium
+        run: |
+          # Log in
+          curl -s -c /tmp/dvwa_cookies.txt \
+            -X POST \
+            -d "username=admin&password=password&Login=Login&user_token=" \
+            "http://localhost/login.php" > /dev/null
+
+          # Get CSRF token from security page
+          TOKEN=$(curl -s -b /tmp/dvwa_cookies.txt \
+            "http://localhost/security.php" \
+            | grep -oP 'user_token.*?value="\K[^"]+' | head -1)
+
+          # Set security to medium (still has real findings, but not a complete disaster)
+          curl -s -b /tmp/dvwa_cookies.txt \
+            -X POST \
+            -d "security=medium&seclev_submit=Submit&user_token=${TOKEN}" \
+            "http://localhost/security.php" > /dev/null
+
+          echo "Security level set to medium"
+
+      - name: Setup Python
+        uses: actions/setup-python@v4
+        with:
+          python-version: '3.11'
+
+      - name: Clone security scanner
+        run: git clone https://github.com/Kladaja/security_scanner.git
+
+      - name: Install dependencies
+        run: pip install -r security_scanner/requirements.txt
+
+      - name: Run scanner
+        run: python security_scanner/main.py scan -t http://localhost:80 -y -o json --output-dir output
+
+      - name: Upload report
+        uses: actions/upload-artifact@v4
+        with:
+          name: dvwa-security-report
+          path: output/
+
+      - name: Check grade
+        run: |
+          GRADE=$(cat output/*.json | python -c "import sys, json; print(json.load(sys.stdin)['summary']['grade'])")
+          echo "Grade: $GRADE"
+          if [[ "$GRADE" == "D" || "$GRADE" == "F" ]]; then
+            exit 1
+          fi
